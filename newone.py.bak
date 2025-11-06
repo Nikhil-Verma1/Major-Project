@@ -1,0 +1,91 @@
+from facenet_pytorch import InceptionResnetV1, MTCNN
+import torch
+from PIL import Image
+import numpy as np
+import os
+import cv2
+
+device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+# Load pretrained model
+model = InceptionResnetV1(pretrained='vggface2').eval().to(device)
+
+# Face detector
+mtcnn = MTCNN(image_size=160, margin=0, min_face_size=20, device=device)
+
+# Function to compute embedding
+def get_embedding(img):
+    face = mtcnn(img)
+    if face is None:
+        return None
+    emb = model(face.unsqueeze(0).to(device))
+    return emb[0]
+
+# Load database embeddings
+def load_database_embeddings(folder="database"):
+    db = {}
+    for file in os.listdir(folder):
+        if file.lower().endswith((".jpg", ".jpeg", ".png")):
+            name = os.path.splitext(file)[0]
+            img = Image.open(os.path.join(folder, file)).convert("RGB")
+            emb = get_embedding(img)
+            if emb is not None:
+                db[name] = emb
+                print(f"✅ Added to database: {name}")
+    return db
+
+db_embeddings = load_database_embeddings("database")
+
+# Function to find match
+def match_embedding(query_emb, db_embeddings, threshold=0.6):
+    best_id, best_score = None, -1
+    for name, emb in db_embeddings.items():
+        score = torch.cosine_similarity(query_emb, emb, dim=0).item()
+        if score > best_score:
+            best_id, best_score = name, score
+    if best_score > threshold:
+        return best_id, best_score
+    return None, best_score
+
+# Open camera
+cap = cv2.VideoCapture(0)
+if not cap.isOpened():
+    print("❌ Camera not detected!")
+    exit()
+
+print("🎥 Camera started... Press 'q' to quit")
+
+while True:
+    ret, frame = cap.read()
+    if not ret:
+        break
+
+    img_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    emb = get_embedding(img_pil)
+    if emb is not None:
+        match_id, score = match_embedding(emb, db_embeddings)
+        text = f"{match_id} ({score:.2f})" if match_id else "No Match"
+    else:
+        text = "No face detected"
+
+    cv2.putText(frame, text, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0,255,0), 2)
+    cv2.imshow("Face Recognition", frame)
+    if cv2.waitKey(1) & 0xFF == ord('q'):
+        break
+
+cap.release()
+cv2.destroyAllWindows()
+emb = model(img_tensor)[0]
+match_id, score = match_embedding(emb, db_embeddings)
+if match_id:
+            label = f"{match_id} ({score:.2f})"
+else:
+            label = "No Match"
+cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
+cv2.putText(frame, label, (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
+
+cv2.imshow("Face Recognition", frame)
+if cv2.waitKey(1) & 0xFF == ord('q'):
+     break
+cap.release()
+cv2.destroyAllWindows()
